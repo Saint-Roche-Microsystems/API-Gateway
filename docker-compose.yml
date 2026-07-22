@@ -1,0 +1,26 @@
+# Compose del api-gateway (repo independiente). El gateway es el ÚNICO servicio
+# con puerto publicado al host: es la única superficie pública de la plataforma.
+#
+# Cuando el compose global consolidado (T-033) integre los microservicios,
+# estos se agregan a esta misma red SIN publicar puertos (`ports:`) al host:
+# solo el gateway los alcanza por su nombre de servicio en la red interna,
+# vía las variables *_SERVICE_URL de abajo.
+services:
+  api-gateway:
+    build: .
+    ports:
+      - "3000:3000" # único puerto público de toda la plataforma
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      # Secreto JWT compartido con los microservicios (mismo valor en todos).
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-production-please-use-a-secure-random-secret}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      # URLs internas de los servicios destino (nombre de servicio en la red del
+      # compose global). Placeholder hasta que existan; el gateway devuelve 502
+      # si una ruta apunta a un servicio no configurado/levantado.
+      AUTH_SERVICE_URL: ${AUTH_SERVICE_URL:-}
+      USERS_SERVICE_URL: ${USERS_SERVICE_URL:-}
+      BETS_SERVICE_URL: ${BETS_SERVICE_URL:-}
+      PROGRESSION_SERVICE_URL: ${PROGRESSION_SERVICE_URL:-}
+    restart: unless-stopped

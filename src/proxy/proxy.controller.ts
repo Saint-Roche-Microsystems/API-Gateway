@@ -58,6 +58,13 @@ export class ProxyController {
       headers['x-user-id'] = req.user.sub;
       headers['x-user-role'] = req.user.role;
     }
+    // Secreto de servicio a servicio: bets-service (todas sus rutas) y las rutas
+    // /internal/* de auth-service/users-service lo exigen. Sin esto, cualquier request
+    // que pase por el gateway hacia esos servicios responde 401 aunque el JWT sea válido.
+    const internalKey = this.configService.get<string>('INTERNAL_API_KEY');
+    if (internalKey) {
+      headers['x-internal-key'] = internalKey;
+    }
 
     try {
       const response = await firstValueFrom(

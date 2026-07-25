@@ -11,7 +11,7 @@ import { ProxyModule } from './proxy/proxy.module';
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      envFilePath: `.env.${process.env.NODE_ENV ?? 'development'}`,
+      envFilePath: '.env',
     }),
     AuthModule,
     UsersModule,

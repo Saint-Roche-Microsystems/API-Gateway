@@ -22,7 +22,7 @@ src/
 
 ## Variables de entorno
 
-Copiar `.env.example` como `.env.development` o `.env.production`.
+Copiar `.env.example` como `.env`.
 
 | Variable | Descripción |
 |---|---|

@@ -19,7 +19,8 @@ describe('ProxyController', () => {
       path: '/auth/login',
       originalUrl: '/auth/login',
       method: 'POST',
-      body: { username: 'a' },
+      // El middleware `raw` de main.ts deja el cuerpo como Buffer, sea cual sea su tipo.
+      body: Buffer.from(JSON.stringify({ username: 'a' })),
       headers: { host: 'localhost', authorization: 'Bearer x' },
       ...overrides,
     };
@@ -57,6 +58,7 @@ describe('ProxyController', () => {
     url: string;
     data: unknown;
     headers: Record<string, unknown>;
+    responseType?: string;
   }
 
   it('reenvía método, body y headers (sin hop-by-hop) al servicio destino', async () => {
@@ -72,11 +74,75 @@ describe('ProxyController', () => {
     const [calledWith] = requestFn.mock.calls[0];
     expect(calledWith.method).toBe('POST');
     expect(calledWith.url).toBe('http://auth-service:4001/auth/login');
-    expect(calledWith.data).toEqual({ username: 'a' });
+    expect(calledWith.data).toEqual(Buffer.from(JSON.stringify({ username: 'a' })));
     expect(calledWith.headers.authorization).toBe('Bearer x');
     expect(calledWith.headers.host).toBeUndefined();
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.send).toHaveBeenCalledWith({ ok: true });
+  });
+
+  it('reenvía el multipart intacto, sin reinterpretarlo', async () => {
+    // Es lo que hace funcionar POST /bets/import: el cuerpo lleva el boundary del
+    // content-type y cualquier manipulación lo invalida. Antes se enviaba `{}` y el
+    // microservicio respondía 422 "file: Field required".
+    const multipart = Buffer.from(
+      '------b\r\nContent-Disposition: form-data; name="file"; ' +
+        'filename="apuestas.xlsx"\r\n\r\nPK\x03\x04\r\n------b--\r\n',
+      'binary',
+    );
+    const requestFn = jest.fn((config: CapturedRequest) => {
+      void config;
+      return of({ status: 200, headers: {}, data: { imported: 2 } });
+    });
+    const controller = buildController('http://auth-service:4001', requestFn);
+    const { req, res } = mockReqRes({
+      body: multipart,
+      headers: {
+        host: 'localhost',
+        'content-type': 'multipart/form-data; boundary=----b',
+      },
+    });
+
+    await controller.proxy(req as never, res as never);
+
+    const [calledWith] = requestFn.mock.calls[0];
+    expect(calledWith.data).toBe(multipart);
+    expect(calledWith.headers['content-type']).toBe(
+      'multipart/form-data; boundary=----b',
+    );
+  });
+
+  it('no envía cuerpo cuando la petición no lo trae', async () => {
+    const requestFn = jest.fn((config: CapturedRequest) => {
+      void config;
+      return of({ status: 200, headers: {}, data: { ok: true } });
+    });
+    const controller = buildController('http://auth-service:4001', requestFn);
+    const { req, res } = mockReqRes({
+      method: 'GET',
+      body: Buffer.alloc(0),
+    });
+
+    await controller.proxy(req as never, res as never);
+
+    const [calledWith] = requestFn.mock.calls[0];
+    expect(calledWith.data).toBeUndefined();
+  });
+
+  it('pide el cuerpo como binario para no corromper las descargas', async () => {
+    // Sin responseType, axios decodifica la respuesta como texto UTF-8 y un .xlsx
+    // (GET /bets/export, GET /bets/template) llega al cliente como un zip inválido.
+    const requestFn = jest.fn((config: CapturedRequest) => {
+      void config;
+      return of({ status: 200, headers: {}, data: Buffer.from([0x50, 0x4b, 0x03]) });
+    });
+    const controller = buildController('http://bets-service:8002', requestFn);
+    const { req, res } = mockReqRes();
+
+    await controller.proxy(req as never, res as never);
+
+    const [calledWith] = requestFn.mock.calls[0];
+    expect(calledWith.responseType).toBe('arraybuffer');
   });
 
   it('lanza BadGatewayException cuando el servicio destino no responde', async () => {

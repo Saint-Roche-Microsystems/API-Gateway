@@ -66,14 +66,26 @@ export class ProxyController {
       headers['x-internal-key'] = internalKey;
     }
 
+    // El cuerpo llega como Buffer (ver el middleware `raw` de main.ts) y se reenvía tal
+    // cual, con su content-type original: así funcionan igual el JSON y el multipart de la
+    // importación de apuestas. Sin cuerpo se envía `undefined` para no mandar un buffer
+    // vacío en un GET.
+    const body =
+      Buffer.isBuffer(req.body) && req.body.length > 0 ? req.body : undefined;
+
     try {
       const response = await firstValueFrom(
         this.httpService.request({
           method: req.method,
           url: `${baseUrl}${req.originalUrl}`,
-          data: req.body as unknown,
+          data: body,
           headers,
           validateStatus: () => true,
+          // El cuerpo se reenvía tal cual, sin interpretarlo. Sin esto axios lo decodifica
+          // como texto UTF-8 y corrompe cualquier respuesta binaria (las descargas .xlsx de
+          // bets-service llegaban al cliente como un zip inválido). El content-type de
+          // upstream se copia más abajo, así que el JSON sigue llegando igual.
+          responseType: 'arraybuffer',
         }),
       );
 

@@ -18,6 +18,21 @@ async function bootstrap() {
   app.use(raw({ type: () => true, limit: MAX_BODY_SIZE }));
   app.useGlobalFilters(new SentryExceptionFilter());
   const configService = app.get(ConfigService);
+
+  // Sin esto el navegador bloquea toda llamada del frontend (Vite/Vercel) al gateway:
+  // CORS lo resuelve el propio gateway, único borde HTTP público de la plataforma.
+  const corsOrigins = (configService.get<string>('CORS_ORIGINS') ?? '')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter((origin) => origin.length > 0);
+  const corsOriginRegex = configService.get<string>('CORS_ORIGIN_REGEX');
+  app.enableCors({
+    origin: corsOriginRegex
+      ? [...corsOrigins, new RegExp(corsOriginRegex)]
+      : corsOrigins,
+    credentials: true,
+  });
+
   const port = configService.get<string>('PORT') ?? 3000;
   await app.listen(port);
 }

@@ -82,6 +82,16 @@ export class RevokedTokenStore implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
-    await this.client?.quit();
+    if (!this.client) return;
+
+    try {
+      // quit() manda un QUIT y espera respuesta: es el cierre limpio.
+      await this.client.quit();
+    } catch {
+      // ...pero si la conexión ya estaba caída no hay por dónde mandarlo, y con
+      // enableOfflineQueue:false el comando lanza. Apagar el gateway no puede fallar
+      // por no poder despedirse de un Redis que ya no está: se corta y punto.
+      this.client.disconnect();
+    }
   }
 }

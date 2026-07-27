@@ -116,4 +116,100 @@ describe('JwtAuthGuard', () => {
     });
     await expect(guard.canActivate(context)).resolves.toBe(true);
   });
+
+  // --- T-039: revocación de sesión -------------------------------------------------
+
+  describe('lista de sesiones revocadas', () => {
+    const REVOCADO = 'Sesión cerrada: el token fue revocado. Vuelve a iniciar sesión.';
+    const INVALIDO = 'Token inválido o expirado.';
+
+    function tokenWithJti(jti: string): string {
+      return sign({ sub: 'user-1', role: 'user', jti }, secret, {
+        algorithm: 'HS256',
+        expiresIn: '15m',
+      });
+    }
+
+    beforeEach(() => {
+      jest.spyOn(reflector, 'getAllAndOverride').mockReturnValue(false);
+    });
+
+    it('rechaza un token cuyo jti está en la lista de revocados', async () => {
+      revokedJtis.add('jti-cerrado');
+      const context = contextWithAuthHeader(`Bearer ${tokenWithJti('jti-cerrado')}`);
+
+      await expect(guard.canActivate(context)).rejects.toThrow(UnauthorizedException);
+    });
+
+    it('acepta un token cuyo jti NO está en la lista de revocados', async () => {
+      revokedJtis.add('otra-sesion');
+      const context = contextWithAuthHeader(`Bearer ${tokenWithJti('jti-vigente')}`);
+
+      await expect(guard.canActivate(context)).resolves.toBe(true);
+    });
+
+    it('distingue el 401 por revocación del 401 por token inválido', async () => {
+      // Es el requisito explícito de la actividad: el cliente tiene que poder saber
+      // que su sesión se cerró, no que su token esté corrupto.
+      revokedJtis.add('jti-cerrado');
+      const revocado = contextWithAuthHeader(`Bearer ${tokenWithJti('jti-cerrado')}`);
+      const invalido = contextWithAuthHeader(
+        `Bearer ${sign({ sub: 'user-1', role: 'user' }, 'otro-secret')}`,
+      );
+
+      await expect(guard.canActivate(revocado)).rejects.toThrow(REVOCADO);
+      await expect(guard.canActivate(invalido)).rejects.toThrow(INVALIDO);
+    });
+
+    it('revoca solo la sesión indicada: otro token vigente sigue pasando', async () => {
+      revokedJtis.add('sesion-de-ana');
+      const deBruno = contextWithAuthHeader(`Bearer ${tokenWithJti('sesion-de-bruno')}`);
+
+      await expect(guard.canActivate(deBruno)).resolves.toBe(true);
+    });
+
+    it('deja pasar un token sin jti, emitido antes de que el login lo incluyera', async () => {
+      const legacy = sign({ sub: 'user-1', role: 'user' }, secret, {
+        algorithm: 'HS256',
+        expiresIn: '15m',
+      });
+
+      await expect(
+        guard.canActivate(contextWithAuthHeader(`Bearer ${legacy}`)),
+      ).resolves.toBe(true);
+    });
+
+    it('confía en el contrato del store: la política de fallo no vive aquí', async () => {
+      // El fail-open ante un Redis caído lo implementa RevokedTokenStore.isRevoked, que
+      // captura el error y devuelve false (ver revoked-token.store.spec.ts). El guard no
+      // lo duplica: tener la decisión en dos sitios haría que cambiarla en uno solo
+      // dejara el sistema en un estado incoherente y difícil de razonar.
+      const consultas: string[] = [];
+      const guardEspia = new JwtAuthGuard(configService, reflector, {
+        isRevoked: (jti: string) => {
+          consultas.push(jti);
+          return Promise.resolve(false);
+        },
+      } as unknown as RevokedTokenStore);
+
+      await expect(
+        guardEspia.canActivate(contextWithAuthHeader(`Bearer ${tokenWithJti('j-1')}`)),
+      ).resolves.toBe(true);
+      expect(consultas).toEqual(['j-1']);
+    });
+
+    it('no consulta la lista cuando la firma del token es inválida', async () => {
+      // Un token falsificado no merece un viaje a Redis, y su jti no seria de fiar.
+      const isRevoked = jest.fn();
+      const guardEspia = new JwtAuthGuard(configService, reflector, {
+        isRevoked,
+      } as unknown as RevokedTokenStore);
+      const context = contextWithAuthHeader(
+        `Bearer ${sign({ sub: 'x', role: 'user', jti: 'j' }, 'otro-secret')}`,
+      );
+
+      await expect(guardEspia.canActivate(context)).rejects.toThrow(INVALIDO);
+      expect(isRevoked).not.toHaveBeenCalled();
+    });
+  });
 });
